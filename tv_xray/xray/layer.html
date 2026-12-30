@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; font-family: 'Open Sans', 'LG Smart UI', sans-serif; color: #fff; }
+  .card, #note { position: absolute; box-sizing: border-box; background: rgba(12, 13, 16, .88); }
+  .card { border-radius: 16px; padding: 18px 26px; animation: in .45s ease-out both; }
+  .card div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .name { font-size: 28px; font-weight: 600; line-height: 40px; }
+  .name i { font-style: normal; color: #8b909b; }
+  .role { font-size: 22px; font-weight: 500; line-height: 32px; color: #ffb300; }
+  .card .known { margin-top: 6px; font-size: 19px; line-height: 28px; color: #b4b8c0; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .card .unconfirmed { margin-top: 4px; font-size: 18px; line-height: 28px; color: #8b909b; }
+  #note { left: 50%; bottom: 0; transform: translateX(-50%); padding: 14px 34px 18px; border-radius: 20px 20px 0 0; font-size: 25px; font-weight: 600; white-space: nowrap; animation: in .45s ease-out both; }
+  #note.looking { animation: in .45s ease-out both, breathe 1.6s 1s ease-in-out infinite alternate; }
+  .leaving { opacity: 0 !important; transition: opacity .4s ease; animation: none !important; }
+  /* An OLED: bright text is dimmed if the pause turns out to be a long one. */
+  body.long .card { opacity: .55; transition: opacity 3s; }
+  @keyframes in { from { opacity: 0; } }
+  @keyframes breathe { to { opacity: .55; } }
+</style>
+<script>
+  // Data: { state: 'looking' } | { state: 'people', people: [{ name, role, known: [], maybe, unconfirmed, x, y, w, h }] } | { state: 'note', text } | { state: 'clear' }
+  let dim, away;
+  const add = (cls, text, to) => { const el = document.createElement('div'); el.className = cls; el.textContent = text; to.append(el); return el; };
+  function clear() {
+    clearTimeout(dim); clearTimeout(away);
+    for (const el of document.body.children) { el.classList.add('leaving'); setTimeout(() => el.remove(), 420); }
+  }
+  function note(text, looking) {
+    const el = add(looking ? 'looking' : '', text, document.body);
+    el.id = 'note';
+  }
+  addEventListener('message', (e) => {
+    if (!e.data || e.data.type !== 'lgoverlay' || !e.data.data) return;
+    const d = e.data.data;
+    clear();
+    document.body.classList.remove('long');
+    if (d.state === 'looking') note('Looking…', true);
+    if (d.state === 'note') { note(d.text); away = setTimeout(clear, 5000); }
+    if (d.state === 'people') {
+      d.people.forEach((p, i) => {
+        const el = add('card', '', document.body);
+        Object.assign(el.style, { left: p.x + 'px', top: p.y + 'px', width: p.w + 'px', maxHeight: p.h + 'px', animationDelay: i * .12 + 's' });
+        const name = add('name', p.name, el);
+        if (p.maybe) { const q = document.createElement('i'); q.textContent = ' ?'; name.append(q); }
+        if (p.role) add('role', p.role, el);
+        if (p.known && p.known.length) add('known', 'Also in ' + p.known.join(', '), el);
+        if (p.unconfirmed) add('unconfirmed', 'AI guess, not confirmed', el);
+      });
+      dim = setTimeout(() => document.body.classList.add('long'), 60000);
+    }
+  });
+</script>

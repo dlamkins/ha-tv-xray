@@ -1,0 +1,43 @@
+# A package for Home Assistant. Put your own Apple TV in place of media_player.living_room_apple_tv.
+script:
+  tv_xray:
+    alias: "TV: X-ray"
+    description: "Pauses the Apple TV and names the people on screen. Needs the TV X-ray app. Playing again takes the names away (TV: end X-ray)."
+    icon: mdi:account-search
+    mode: single
+    max_exceeded: silent
+    variables:
+      player: media_player.living_room_apple_tv
+      playing: "{{ is_state('media_player.living_room_apple_tv', 'playing') }}"
+    sequence:
+      - condition: state
+        entity_id: media_player.living_room_apple_tv
+        state: [playing, paused]
+      - action: mqtt.publish
+        data:
+          topic: tvxray/living_room/start
+          qos: "1"
+          payload: >-
+            {{ {'state': states(player), 'app': state_attr(player, 'app_name'), 'title': state_attr(player, 'media_title'),
+                'artist': state_attr(player, 'media_artist'), 'series': state_attr(player, 'media_series_title'),
+                'season': state_attr(player, 'media_season'), 'episode': state_attr(player, 'media_episode'),
+                'duration': state_attr(player, 'media_duration')} | to_json }}
+      - if: "{{ playing }}"
+        then:
+          # The app takes a clean picture first, before the player's controls cover it.
+          - delay: { milliseconds: 1200 }
+          - action: media_player.media_pause
+            target: { entity_id: media_player.living_room_apple_tv }
+
+automation:
+  - alias: "TV: end X-ray"
+    description: Takes the names from script.tv_xray off the TV when the Apple TV is no longer paused.
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id: media_player.living_room_apple_tv
+        from: paused
+    actions:
+      - action: mqtt.publish
+        data: { topic: tvxray/living_room/stop, qos: "1", payload: "{}" }

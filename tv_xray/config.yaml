@@ -1,0 +1,29 @@
+name: TV X-ray
+version: "0.1.0"
+slug: tv_xray
+url: https://github.com/dlamkins/ha-tv-xray
+description: Names the people on the TV while it is paused, through LGOverlay
+arch: [amd64, aarch64]
+init: false
+startup: application
+# WebRTC picks its own UDP ports, and the TV has to reach them.
+host_network: true
+services: ["mqtt:need"]
+options:
+  gemini_key: ""
+  gemini_model: gemini-helium
+  thinking: low
+  tmdb_token: ""
+  feed: ""
+  overlay_topic: lgoverlay/living_room
+  topic: tvxray/living_room
+  minutes_on_screen: 5
+schema:
+  gemini_key: password
+  gemini_model: str
+  thinking: list(minimal|low|medium|high|xhigh)
+  tmdb_token: password?
+  feed: str
+  overlay_topic: str
+  topic: str
+  minutes_on_screen: int(1,30)
