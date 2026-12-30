@@ -1,5 +1,5 @@
 name: TV X-ray
-version: "0.1.0"
+version: "0.1.1"
 slug: tv_xray
 url: https://github.com/dlamkins/ha-tv-xray
 description: Names the people on the TV while it is paused, through LGOverlay

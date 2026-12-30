@@ -39,3 +39,9 @@ def place(people):
         out.append({'name': p['name'], 'role': p.get('role') or '', 'known': p.get('known') or [], 'maybe': bool(p.get('maybe')), 'unconfirmed': bool(p.get('unconfirmed')),
                     'x': round(r[0]), 'y': round(r[1]), 'w': w, 'h': h, 'face': [round(v) for v in f]})
     return out
+
+
+def uncovered(people, cards):
+    """The faces, as fractions, that no card lies over."""
+    rects = [(c['x'], c['y'], c['x'] + c['w'], c['y'] + c['h']) for c in cards]
+    return [p['face'] for p in people if not any(overlap((p['face'][0] * W, p['face'][1] * H, p['face'][2] * W, p['face'][3] * H), r) for r in rects)]

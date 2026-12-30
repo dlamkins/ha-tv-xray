@@ -1,9 +1,10 @@
 """The service, a real Mosquitto and the LGOverlay app in desktop Chrome, with a made-up picture and a stand-in for Gemini.
-The cast comes from TVmaze itself, so it needs the internet. About 25 s. Screenshots go to shots/.
+The cast comes from TVmaze itself, so it needs the internet. Its two parts run side by side, about 15 s. Screenshots go to shots/.
 
     PATH=/opt/homebrew/sbin:$PATH uv run --no-project --python 3.13 --with playwright --with-requirements tv_xray/requirements.txt python test/e2e.py
 """
 import asyncio, atexit, contextlib, io, json, pathlib, shutil, socket, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
 import aiohttp, aiomqtt
 from aiohttp import web
 from PIL import Image, ImageDraw
@@ -14,7 +15,9 @@ OVERLAY = ROOT.parent / 'LGOverlay' / 'app'
 sys.path.insert(0, str(ROOT / 'tv_xray'))
 from xray import channels
 from xray.__main__ import DEFAULTS, serve
-MQTT, WS, AI = 18831, 18841, 18851
+PARTS = ['names', 'watching']
+PART = sys.argv[1] if len(sys.argv) > 1 else ''
+MQTT, WS, AI = (n + (PART == 'watching') for n in (18831, 18841, 18851))
 HEADS = [(420, 300, 640, 600), (1180, 260, 1420, 570), (1640, 420, 1760, 580)]
 failed = []
 
@@ -24,10 +27,10 @@ def ok(name, good, why=''):
     if not good: failed.append(name)
 
 
-def picture():
+def picture(heads=HEADS):
     im = Image.new('RGB', (1920, 1080), (70, 96, 110))
     d = ImageDraw.Draw(im)
-    for x0, y0, x1, y1 in HEADS:
+    for x0, y0, x1, y1 in heads:
         d.rounded_rectangle((x0 - 90, y1 - 20, x1 + 90, 1080), 80, fill=(60, 50, 70))
         d.ellipse((x0, y0, x1, y1), fill=(200, 160, 130))
     out = io.BytesIO()
@@ -47,6 +50,7 @@ async def main():
     m = subprocess.Popen(['mosquitto', '-c', work / 'm.conf'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     atexit.register(m.kill)
 
+    tv = {'heads': HEADS}
     asked, answer = [], {'status': 200, 'people': [], 'wait': .8}
     async def gemini(request):
         asked.append((await request.json(), dict(request.headers)))
@@ -62,7 +66,9 @@ async def main():
 
     @contextlib.asynccontextmanager
     async def still(http, feed):
-        async def shot(): return picture()
+        async def shot():
+            if tv['heads'] is None: raise TimeoutError
+            return picture(tv['heads'])
         yield shot
 
     (ROOT / 'shots').mkdir(exist_ok=True)
@@ -81,6 +87,12 @@ async def main():
         await page.goto(f'file://{work.resolve()}/app/index.html')
         await page.evaluate(f"document.documentElement.style.background = 'url(file://{work.resolve()}/tv.jpg) 0 0 / 1920px 1080px'")
         await page.wait_for_timeout(1500)
+        async def done():
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+            await b.close()
+            await runner.cleanup()
+
         async with aiomqtt.Client('127.0.0.1', MQTT) as mqtt:
             tell = lambda what, data={}: mqtt.publish('tvxray/living_room/' + what, json.dumps(data), qos=1)
             async def texts(sel):
@@ -94,6 +106,40 @@ async def main():
                     if test(v): return v
                     await asyncio.sleep(.05)
                 return v
+
+            guests = [{**blank, 'face': head(0), 'name': 'MattKC', 'clue': 'channel', 'role': 'host'}, {**blank, 'face': head(1), 'name': 'Jane Roe', 'clue': 'title', 'role': 'guest'}]
+            tube = {'app': 'YouTube', 'title': 'I build a boat with Jane Roe', 'artist': 'MattKC', 'state': 'paused'}
+            if PART == 'watching':
+                answer.update(wait=1, people=guests)
+                async def names_up():
+                    await tell('start', tube)
+                    await until('#note', lambda v: v == ['Looking…'])
+                    return len(await until('.card', bool) or []) == 2
+                ok('names', await names_up())
+                await page.wait_for_timeout(3500)
+                ok('stays while the picture does', len(await texts('.card') or []) == 2)
+                tv['heads'] = []
+                ok('another screen: the names go', await until('.card', lambda v: not v, 4) in ([], None))
+
+                tv['heads'] = HEADS
+                await tell('start', tube)
+                await until('#note', lambda v: v == ['Looking…'])
+                tv['heads'], seen = [], []
+                def seeing(v):
+                    seen.append(v)
+                    return False
+                await until('.card', seeing, 4)
+                ok('left while asking: no names over another screen', not any(seen) and await texts('#note') == [], seen[-1:])
+
+                tv['heads'] = HEADS
+                ok('names again', await names_up())
+                tv['heads'] = None
+                await page.wait_for_timeout(3000)
+                ok('the feed breaks: the names stay', len(await texts('.card') or []) == 2)
+                await tell('stop')
+                ok('and still go on stop', await until('.card', lambda v: not v, 2) in ([], None))
+                ok('still running', not job.done())
+                return await done()
 
             show = {'app': 'Disney+', 'title': 'Star Wars Rebels', 'artist': 'S2:E14 Legends of the Lasat', 'duration': 1431, 'state': 'playing'}
             answer.update(wait=1, people=[{**blank, 'face': head(0), 'cast': 0, 'clue': 'cast'}, {**blank, 'face': head(1), 'cast': 2, 'clue': 'cast', 'sure': 'medium'},
@@ -114,9 +160,7 @@ async def main():
             await page.wait_for_timeout(900)
             ok('layer removed', len(page.frames) == 1)
 
-            tube = {'app': 'YouTube', 'title': 'I build a boat with Jane Roe', 'artist': 'MattKC', 'state': 'paused'}
-            answer.update(wait=.3, people=[{**blank, 'face': head(0), 'name': 'MattKC', 'clue': 'channel', 'role': 'host'}, {**blank, 'face': head(1), 'name': 'Jane Roe', 'clue': 'title', 'role': 'guest'},
-                                  {**blank, 'face': head(2), 'name': 'Someone Famous', 'clue': 'recognized', 'role': 'streamer'}])
+            answer.update(wait=.3, people=[*guests, {**blank, 'face': head(2), 'name': 'Someone Famous', 'clue': 'recognized', 'role': 'streamer'}])
             await tell('start', tube)
             v = await until('.card', bool)
             ok('a video: a recognized person has the disclaimer', v == ['MattKC\nhost', 'Jane Roe\nguest', 'Someone Famous\nstreamer\nAI guess, not confirmed'], v)
@@ -141,11 +185,14 @@ async def main():
             ok('nobody', v == ['Nobody I can name here'], v)
             await tell('start', {})
             ok('still running', not job.done())
-        job.cancel()
-        await asyncio.gather(job, return_exceptions=True)
-        await b.close()
-    await runner.cleanup()
-    print(len(failed), 'failed')
-    sys.exit(bool(failed))
+            await done()
 
+
+if not PART:
+    parts = [subprocess.Popen([sys.executable, __file__, p], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for p in PARTS]
+    with ThreadPoolExecutor() as pool: said = list(pool.map(lambda p: p.communicate()[0], parts))
+    for name, text in zip(PARTS, said): print(f'== {name}\n{text}')
+    sys.exit(any(p.returncode for p in parts))
 asyncio.run(main())
+print(len(failed), 'failed')
+sys.exit(bool(failed))

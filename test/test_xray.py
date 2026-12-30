@@ -1,9 +1,11 @@
 """The parts without a network. uv run --no-project --with-requirements tv_xray/requirements.txt python -m unittest discover -s test"""
-import json, pathlib, sys, tempfile, unittest
+import io, json, pathlib, sys, tempfile, unittest
+from PIL import Image, ImageDraw
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'tv_xray'))
 from xray.channels import Channels
-from xray.layout import H, W, overlap, place
+from xray.layout import H, W, overlap, place, uncovered
 from xray.look import check, prompt
+from xray.still import Still
 from xray.youtube import matches
 from xray.titles import pick_episode, understand
 
@@ -121,6 +123,42 @@ class Layout(unittest.TestCase):
         self.assertEqual(len(cards), 1)
         c = cards[0]
         for f in faces: self.assertFalse(overlap((c['x'], c['y'], c['x'] + c['w'], c['y'] + c['h']), (f[0] * W, f[1] * H, f[2] * W, f[3] * H)))
+
+    def test_uncovered(self):
+        people = [{'face': [.1, .1, .2, .3]}, {'face': [.6, .1, .7, .3]}]
+        self.assertEqual(uncovered(people, [{'x': 1200, 'y': 100, 'w': 300, 'h': 100}]), [people[0]['face']])
+
+
+class Paused(unittest.TestCase):
+    A, B = [.1, .2, .3, .7], [.6, .2, .8, .7]
+
+    def picture(self, *faces, light=1.0, cover=None, back=60):
+        im = Image.new('RGB', (960, 540), (back,) * 3)
+        d = ImageDraw.Draw(im)
+        for x0, y0, x1, y1 in faces:
+            x0, y0, x1, y1 = x0 * 960, y0 * 540, x1 * 960, y1 * 540
+            d.ellipse((x0, y0, x1, y1), fill=(200, 160, 130))
+            for x in (.3, .7): d.ellipse((x0 + (x1 - x0) * x - 9, y0 + 90, x0 + (x1 - x0) * x + 9, y0 + 108), fill=(20, 20, 20))
+        if cover: d.rectangle([v * (960, 540)[i % 2] for i, v in enumerate(cover)], fill=(10, 10, 10))
+        out = io.BytesIO()
+        im.point(lambda v: v * light).save(out, 'JPEG')
+        return out.getvalue()
+
+    def test_stays(self):
+        still = Still(self.picture(self.A, self.B), [self.A, self.B])
+        self.assertTrue(still(self.picture(self.A, self.B)))
+        self.assertTrue(still(self.picture(self.A, self.B, light=.4)))           # the player dims it
+        self.assertTrue(still(self.picture(self.A, self.B, cover=self.A)))       # something over one of two
+
+    def test_gone(self):
+        still = Still(self.picture(self.A), [self.A])
+        self.assertFalse(still(self.picture()))
+        self.assertFalse(still(self.picture(back=0)))
+        self.assertFalse(still(self.picture([.18, .2, .38, .7])))                # moved
+
+    def test_nothing_to_compare(self):
+        self.assertTrue(Still(self.picture(), [self.A])(self.picture(self.B)))
+        self.assertTrue(Still(self.picture(), [])(self.picture(self.B)))
 
 
 if __name__ == '__main__': unittest.main()

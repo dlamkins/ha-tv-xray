@@ -9,6 +9,7 @@ from . import feed, layout
 from .cast import Cast
 from .channels import Channels
 from .look import Gemini
+from .still import Still
 from .titles import understand
 
 log = logging.getLogger('xray')
@@ -66,6 +67,18 @@ class Xray:
         known = await asyncio.gather(*(self.cast.known_for(p['who'], title) if p['who'] else asyncio.sleep(0, []) for p in found))
         return [{**p, 'known': k} for p, k in zip(found, known)]
 
+    async def left(self, shot, still, seconds):
+        """Watches for that long. -> True as soon as the paused picture has gone, seen twice in a row: the first may be a passing notification."""
+        end, gone = time.monotonic() + seconds, 0
+        while True:
+            try: gone = 0 if still(await shot()) else gone + 1
+            except Exception as e:                            # the names can stay: playing again still ends them
+                log.warning('no longer watching the picture: %s', e or type(e).__name__)
+                return False
+            if gone == 2: return True
+            if not gone and time.monotonic() >= end: return False
+            await asyncio.sleep(1)
+
     async def run(self, now, show):
         """now: what is playing. show(data): sends to the page on the TV."""
         t = time.monotonic()
@@ -80,12 +93,18 @@ class Xray:
                     images.append(await shot())
                     await asyncio.sleep(2)
                 images.append(await shot())
-            log.info('%s pictures after %s s', len(images), took())
-            await show({'state': 'looking'})                  # only now, or it would be in the picture
-            people = await self.people(images, what, cast)
-            cards = layout.place(people)
-            log.info('%s people, %s named, after %s s', len(people), len(cards), took())
-            await show({'state': 'people', 'people': cards} if cards else {'state': 'note', 'text': 'Nobody I can name here'})
+                log.info('%s pictures after %s s', len(images), took())
+                await show({'state': 'looking'})              # only now, or it would be in the picture
+                people = await self.people(images, what, cast)
+                cards = layout.place(people)
+                log.info('%s people, %s named, after %s s', len(people), len(cards), took())
+                if not cards: return await show({'state': 'note', 'text': 'Nobody I can name here'})
+                still = Still(images[-1], layout.uncovered(people, cards))
+                if await self.left(shot, still, 0): return await show({'state': 'clear'})
+                await show({'state': 'people', 'people': cards})
+                if await self.left(shot, still, float(self.s['minutes_on_screen']) * 60 - took()):
+                    log.info('the picture has gone, after %s s', took())
+                    await show({'state': 'clear'})
         except asyncio.CancelledError: raise
         except Exception as e:
             log.exception('failed')
