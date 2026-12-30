@@ -9,13 +9,14 @@ from . import feed, layout
 from .cast import Cast
 from .channels import Channels
 from .look import Gemini
+from .photos import Photos
 from .still import Still
 from .titles import understand
 
 log = logging.getLogger('xray')
 PAGE = (pathlib.Path(__file__).parent / 'layer.html').read_text()
 DEFAULTS = {'gemini_key': '', 'gemini_model': 'gemini-helium', 'thinking': 'low', 'tmdb_token': '', 'feed': '',
-            'overlay_topic': 'lgoverlay/living_room', 'topic': 'tvxray/living_room', 'minutes_on_screen': 5,
+            'overlay_topic': 'lgoverlay/living_room', 'topic': 'tvxray/living_room', 'minutes_on_screen': 5, 'show_photos': True,
             'mqtt_host': '', 'mqtt_port': 1883, 'mqtt_username': '', 'mqtt_password': '', 'gemini_url': ''}
 
 
@@ -31,6 +32,7 @@ def settings():
     s.update({k: found['XRAY_' + k.upper()] for k in s if 'XRAY_' + k.upper() in found})
     if options.exists(): s.update({k: v for k, v in json.loads(options.read_text()).items() if v not in (None, '')})
     s['feed'] = s['feed'].rstrip('/')
+    s['show_photos'] = str(s['show_photos']).lower() not in ('false', '0', 'no', 'off')
     return s
 
 
@@ -49,6 +51,7 @@ class Xray:
         self.cast = Cast(http, s['tmdb_token'])
         self.gemini = Gemini(http, s['gemini_key'], s['gemini_model'], s['thinking'], **({'url': s['gemini_url']} if s['gemini_url'] else {}))
         self.channels = Channels(self.gemini)
+        self.photos = Photos(http, s['tmdb_token']) if s['show_photos'] else None
         self.http = http
 
     async def find(self, what):
@@ -64,8 +67,15 @@ class Xray:
                  len(cast['people']) if cast else 'nobody', len(what['description']), len(what['regulars']))
         found = await self.gemini.ask(images, what, cast)
         title = cast['name'] if cast else what['title']
-        known = await asyncio.gather(*(self.cast.known_for(p['who'], title) if p['who'] else asyncio.sleep(0, []) for p in found))
-        return [{**p, 'known': k} for p, k in zip(found, known)]
+        known, addresses = await asyncio.gather(
+            asyncio.gather(*(self.cast.known_for(p['who'], title) if p['who'] else asyncio.sleep(0, []) for p in found)),
+            asyncio.gather(*(self.photos.find(p) if self.photos and p['name'] else asyncio.sleep(0, '') for p in found)))
+        return [{**p, 'known': k, 'photo': a} for p, k, a in zip(found, known, addresses)]
+
+    async def add_photos(self, cards, show):
+        """Sent after the cards, each as soon as it is there, so that names never wait for them. '' tells the page to do without."""
+        async def one(i, address): await show({'state': 'photo', 'card': i, 'photo': await self.photos.load(address)})
+        await asyncio.gather(*(one(i, c['photo']) for i, c in enumerate(cards) if c['photo']))
 
     async def left(self, shot, still, seconds):
         """Watches for that long. -> True as soon as the paused picture has gone, seen twice in a row: the first may be a passing notification."""
@@ -84,7 +94,7 @@ class Xray:
         t = time.monotonic()
         took = lambda: round(time.monotonic() - t, 1)
         what = understand(now)
-        cast = asyncio.create_task(self.find(what))
+        cast, photos = asyncio.create_task(self.find(what)), None
         try:
             if not self.s['feed']: raise RuntimeError('No TV feed set yet')
             async with self.watching(self.http, self.s['feed']) as shot:
@@ -101,7 +111,8 @@ class Xray:
                 if not cards: return await show({'state': 'note', 'text': 'Nobody I can name here'})
                 still = Still(images[-1], layout.uncovered(people, cards))
                 if await self.left(shot, still, 0): return await show({'state': 'clear'})
-                await show({'state': 'people', 'people': cards})
+                await show({'state': 'people', 'people': [{**c, 'photo': bool(c['photo'])} for c in cards]})
+                photos = asyncio.create_task(self.add_photos(cards, show))
                 if await self.left(shot, still, float(self.s['minutes_on_screen']) * 60 - took()):
                     log.info('the picture has gone, after %s s', took())
                     await show({'state': 'clear'})
@@ -112,6 +123,7 @@ class Xray:
             await show({'state': 'note', 'text': 'X-ray: ' + text})
         finally:
             cast.cancel()
+            if photos: photos.cancel()
 
 
 async def serve(s, http, **kw):

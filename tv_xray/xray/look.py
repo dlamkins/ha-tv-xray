@@ -115,7 +115,7 @@ def check(answer, what, cast):
                 continue
             used.add(plain(name))
             confirmed = supported(p, what)
-            out.append({**person, 'name': name, 'role': (p.get('role') or '').strip()[:60], 'maybe': person['maybe'] and confirmed, 'unconfirmed': not confirmed})
+            out.append({**person, 'name': name, 'regular': p.get('clue') in ('channel', 'regulars'), 'role': (p.get('role') or '').strip()[:60], 'maybe': person['maybe'] and confirmed, 'unconfirmed': not confirmed})
         else: out.append(unnamed)
     return out
 

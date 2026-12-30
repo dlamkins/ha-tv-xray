@@ -5,6 +5,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'tv_xray'))
 from xray.channels import Channels
 from xray.layout import H, W, overlap, place, uncovered
 from xray.look import check, prompt
+from xray.photos import Photos, fits, shrink
 from xray.still import Still
 from xray.youtube import matches
 from xray.titles import pick_episode, understand
@@ -127,6 +128,58 @@ class Layout(unittest.TestCase):
     def test_uncovered(self):
         people = [{'face': [.1, .1, .2, .3]}, {'face': [.6, .1, .7, .3]}]
         self.assertEqual(uncovered(people, [{'x': 1200, 'y': 100, 'w': 300, 'h': 100}]), [people[0]['face']])
+
+
+class Photo(unittest.IsolatedAsyncioTestCase):
+    def test_fits(self):
+        regular = {'regular': True, 'role': 'co-host'}
+        for about in ('Canadian YouTuber (born 1986)', 'American online streamer', 'Canadian internet personality'): self.assertTrue(fits(regular, about), about)
+        for about in ('Mercenary and spy in feudal Japan', 'Canadian entertainment company', 'English footballer', ''): self.assertFalse(fits(regular, about), about)
+        self.assertTrue(fits({'regular': True, 'role': 'comedian and host'}, 'American television host and comedian'))
+        self.assertTrue(fits({'role': 'guest'}, 'English footballer (born 1990)'))
+        self.assertFalse(fits({'role': 'guest'}, '"Roe v. Wade" plaintiff (1947-2017)'))
+
+    async def find(self, answers, token='', **person):
+        p = Photos(None, token)
+        async def get(url, **kw): return next((a for part, a in answers.items() if part in str(url)), None)
+        p.get = get
+        return await p.find({'who': None, 'role': 'host', **person})
+
+    async def test_cast_photo_needs_no_search(self):
+        self.assertEqual(await self.find({}, name='A', who={'photo': 'http://x/a.jpg'}), 'http://x/a.jpg')
+        self.assertEqual(await self.find({}, name='A', who={'photo': ''}), '')
+
+    async def test_wikipedia(self):
+        page = {'type': 'standard', 'title': 'Northernlion', 'extract': 'Ryan Gary Letourneau, better known as Northernlion, is', 'description': 'Canadian internet personality', 'thumbnail': {'source': 'u'}}
+        ask = lambda name, **k: self.find({'wikipedia': {**page, **k}}, name=name, regular=True)
+        self.assertEqual(await ask('Northernlion'), 'u')
+        self.assertEqual(await ask('Ryan Letourneau'), 'u')
+        self.assertEqual(await ask('Somebody Else'), '')
+        self.assertEqual(await ask('Northernlion', type='disambiguation'), '')
+        self.assertEqual(await ask('Northernlion', thumbnail=None), '')
+        self.assertEqual(await ask('Northernlion', thumbnail={'source': 'https://x/330px-Northernlion_sig.svg.png'}), '')
+
+    async def test_tmdb_only_if_one_person_has_the_name(self):
+        def answers(n): return {'search/person': {'results': [{'id': 1, 'name': 'Jo Roe', 'profile_path': '/j.jpg'}] * n}, 'person/1': {'biography': 'Jo Roe is a streamer.'}}
+        self.assertTrue((await self.find(answers(1), 't', name='Jo Roe')).endswith('/j.jpg'))
+        self.assertEqual(await self.find(answers(2), 't', name='Jo Roe'), '')
+        self.assertEqual(await self.find(answers(1), name='Jo Roe'), '')
+
+    async def test_tmdb_by_another_name(self):
+        def answers(*names): return {'search/person': {'results': [{'id': 1, 'name': 'Ryan Roe', 'profile_path': '/r.jpg'}]}, 'person/1': {'biography': 'A streamer.', 'also_known_as': list(names)}}
+        self.assertTrue(await self.find(answers('RoeLion'), 't', name='RoeLion'))
+        self.assertEqual(await self.find(answers('Other'), 't', name='RoeLion'), '')
+
+    def test_shrink(self):
+        out = io.BytesIO()
+        Image.new('RGBA', (900, 1400), (9, 99, 200, 255)).save(out, 'PNG')
+        self.assertTrue(shrink(out.getvalue()).startswith('data:image/jpeg;base64,') and len(shrink(out.getvalue())) < 40000)
+
+    def test_card_makes_room(self):
+        p = {'name': 'A Name', 'face': [.4, .4, .5, .6]}
+        plain, photo = place([p])[0], place([{**p, 'photo': 'u'}])[0]
+        self.assertEqual(photo['w'] - plain['w'], 104)
+        self.assertGreaterEqual(photo['h'], 118)
 
 
 class Paused(unittest.TestCase):

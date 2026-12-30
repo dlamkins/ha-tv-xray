@@ -1,5 +1,5 @@
 """The service, a real Mosquitto and the LGOverlay app in desktop Chrome, with a made-up picture and a stand-in for Gemini.
-The cast comes from TVmaze itself, so it needs the internet. Its two parts run side by side, about 15 s. Screenshots go to shots/.
+The cast comes from TVmaze itself, so it needs the internet. Its three parts run side by side, about 15 s. Screenshots go to shots/.
 
     PATH=/opt/homebrew/sbin:$PATH uv run --no-project --python 3.13 --with playwright --with-requirements tv_xray/requirements.txt python test/e2e.py
 """
@@ -13,11 +13,11 @@ from playwright.async_api import Error, async_playwright
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OVERLAY = ROOT.parent / 'LGOverlay' / 'app'
 sys.path.insert(0, str(ROOT / 'tv_xray'))
-from xray import channels
+from xray import channels, photos
 from xray.__main__ import DEFAULTS, serve
-PARTS = ['names', 'watching']
+PARTS = ['names', 'watching', 'video']
 PART = sys.argv[1] if len(sys.argv) > 1 else ''
-MQTT, WS, AI = (n + (PART == 'watching') for n in (18831, 18841, 18851))
+MQTT, WS, AI = (n + (PARTS.index(PART) if PART else 0) for n in (18831, 18841, 18851))
 HEADS = [(420, 300, 640, 600), (1180, 260, 1420, 570), (1640, 420, 1760, 580)]
 failed = []
 
@@ -60,6 +60,12 @@ async def main():
         return web.json_response({'steps': [{'type': 'model_output', 'content': [{'type': 'text', 'text': text}]}], 'usage': {}})
     app = web.Application(client_max_size=2 ** 26)
     app.router.add_post('/ai', gemini)
+    async def photo(request):
+        out = io.BytesIO()
+        Image.new('RGB', (300, 400), (40, 120, 200)).save(out, 'JPEG')
+        await asyncio.sleep(1)
+        return web.Response(body=out.getvalue(), content_type='image/jpeg')
+    app.router.add_get('/photo', photo)
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, '127.0.0.1', AI).start()
@@ -73,7 +79,7 @@ async def main():
 
     (ROOT / 'shots').mkdir(exist_ok=True)
     (work / 'tv.jpg').write_bytes(picture())
-    s = {**DEFAULTS, 'feed': 'http://made-up', 'mqtt_host': '127.0.0.1', 'mqtt_port': MQTT, 'gemini_key': 'k', 'gemini_url': f'http://127.0.0.1:{AI}/ai'}
+    s = {**DEFAULTS, 'feed': 'http://made-up', 'mqtt_host': '127.0.0.1', 'mqtt_port': MQTT, 'gemini_key': 'k', 'gemini_url': f'http://127.0.0.1:{AI}/ai', 'show_photos': PART != 'watching'}
     head = lambda n: [round(HEADS[n][i] / (1080 if i in (1, 3) else 1920) * 1000) for i in (1, 0, 3, 2)]
     blank = {'cast': -1, 'name': '', 'clue': 'none', 'quote': '', 'role': '', 'sure': 'high'}
     async with aiohttp.ClientSession(headers={'User-Agent': 'tv-xray'}) as http, async_playwright() as pw:
@@ -81,6 +87,11 @@ async def main():
         # Not this machine's own memory of channels, and nothing kept.
         remember = channels.Channels.__init__
         channels.Channels.__init__ = lambda self, gemini: remember(self, gemini, work / 'channels.json')
+        # Made-up people must not be looked up. The show's photos are real, from TVmaze.
+        async def by_name(self, person):
+            looked.append(person['name'])
+            return {'MattKC': f'http://127.0.0.1:{AI}/photo', 'Jane Roe': f'http://127.0.0.1:{AI}/gone'}.get(person['name'], '')
+        looked, photos.Photos.wikipedia = [], by_name
         job = asyncio.create_task(serve(s, http, watching=still))
         b = await pw.chromium.launch(channel='chrome')
         page = await b.new_page(viewport={'width': 1920, 'height': 1080})
@@ -116,6 +127,7 @@ async def main():
                     await until('#note', lambda v: v == ['Looking…'])
                     return len(await until('.card', bool) or []) == 2
                 ok('names', await names_up())
+                ok('photos off: none shown, nobody looked up', await texts('.card .face') == [] and not looked, looked)
                 await page.wait_for_timeout(3500)
                 ok('stays while the picture does', len(await texts('.card') or []) == 2)
                 tv['heads'] = []
@@ -141,29 +153,39 @@ async def main():
                 ok('still running', not job.done())
                 return await done()
 
-            show = {'app': 'Disney+', 'title': 'Star Wars Rebels', 'artist': 'S2:E14 Legends of the Lasat', 'duration': 1431, 'state': 'playing'}
-            answer.update(wait=1, people=[{**blank, 'face': head(0), 'cast': 0, 'clue': 'cast'}, {**blank, 'face': head(1), 'cast': 2, 'clue': 'cast', 'sure': 'medium'},
-                                  {**blank, 'face': head(2)}])
-            await tell('start', show)
-            ok('says it is looking', await until('#note', lambda v: v == ['Looking…']) == ['Looking…'])
-            await page.screenshot(path=ROOT / 'shots/looking.png')
-            v = await until('.card', bool)
-            ok('names from the cast, unknown person left out', v and len(v) == 2 and 'David Oyelowo' in v[0] and 'Jim Cummings ?' in v[1] and 'voice of Hondo Ohnaka' in v[1], v)
-            ok('looking has gone', await until('#note', lambda v: not v) == [])
-            await page.wait_for_timeout(900)
-            await page.screenshot(path=ROOT / 'shots/show.png')
-            body, headers = asked[-1]
-            ok('request', headers.get('x-goog-api-key') == 'k' and body['store'] is False and [i['type'] for i in body['input']] == ['image', 'image', 'text']
-               and 'Hondo Ohnaka' in body['input'][2]['text'], body['input'][-1])
-            await tell('stop')
-            ok('fades on stop', await until('.card', lambda v: not v, 2) in ([], None))
-            await page.wait_for_timeout(900)
-            ok('layer removed', len(page.frames) == 1)
+            if PART == 'names':
+                show = {'app': 'Disney+', 'title': 'Star Wars Rebels', 'artist': 'S2:E14 Legends of the Lasat', 'duration': 1431, 'state': 'playing'}
+                answer.update(wait=1, people=[{**blank, 'face': head(0), 'cast': 0, 'clue': 'cast'}, {**blank, 'face': head(1), 'cast': 2, 'clue': 'cast', 'sure': 'medium'},
+                                      {**blank, 'face': head(2)}])
+                await tell('start', show)
+                ok('says it is looking', await until('#note', lambda v: v == ['Looking…']) == ['Looking…'])
+                await page.screenshot(path=ROOT / 'shots/looking.png')
+                v = await until('.card', bool)
+                ok('names from the cast, unknown person left out', v and len(v) == 2 and 'David Oyelowo' in v[0] and 'Jim Cummings ?' in v[1] and 'voice of Hondo Ohnaka' in v[1], v)
+                v = await until('.card .face img', lambda v: v and len(v) == 2)
+                ok('photos of the voice actors', v and len(v) == 2, v)
+                ok('looking has gone', await until('#note', lambda v: not v) == [])
+                await page.wait_for_timeout(900)
+                await page.screenshot(path=ROOT / 'shots/show.png')
+                body, headers = asked[-1]
+                ok('request', headers.get('x-goog-api-key') == 'k' and body['store'] is False and [i['type'] for i in body['input']] == ['image', 'image', 'text']
+                   and 'Hondo Ohnaka' in body['input'][2]['text'], body['input'][-1])
+                await tell('stop')
+                ok('fades on stop', await until('.card', lambda v: not v, 2) in ([], None))
+                await page.wait_for_timeout(900)
+                ok('layer removed', len(page.frames) == 1)
+                ok('still running', not job.done())
+                return await done()
 
             answer.update(wait=.3, people=[*guests, {**blank, 'face': head(2), 'name': 'Someone Famous', 'clue': 'recognized', 'role': 'streamer'}])
             await tell('start', tube)
             v = await until('.card', bool)
             ok('a video: a recognized person has the disclaimer', v == ['MattKC\nhost', 'Jane Roe\nguest', 'Someone Famous\nstreamer\nAI guess, not confirmed'], v)
+            shape = lambda: page.frames[-1].evaluate("[...document.querySelectorAll('.card:not(.leaving)')].map(c => [c.classList.contains('photo'), !!c.querySelector('.face'), !!c.querySelector('img')])")
+            ok('the names do not wait for a photo', (await shape())[0] == [True, True, False], await shape())
+            await until('.card .face img', bool)
+            await page.wait_for_timeout(300)
+            ok('photo, one that fails, and nobody found', await shape() == [[True, True, True], [False, False, False], [False, False, False]], await shape())
             ok('already paused: one picture', [i['type'] for i in asked[-1][0]['input']] == ['image', 'text'])
             await page.wait_for_timeout(700)
             await page.screenshot(path=ROOT / 'shots/video.png')

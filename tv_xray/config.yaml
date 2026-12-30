@@ -1,5 +1,5 @@
 name: TV X-ray
-version: "0.1.1"
+version: "0.1.2"
 slug: tv_xray
 url: https://github.com/dlamkins/ha-tv-xray
 description: Names the people on the TV while it is paused, through LGOverlay
@@ -18,6 +18,7 @@ options:
   overlay_topic: lgoverlay/living_room
   topic: tvxray/living_room
   minutes_on_screen: 5
+  show_photos: true
 schema:
   gemini_key: password
   gemini_model: str
@@ -27,3 +28,4 @@ schema:
   overlay_topic: str
   topic: str
   minutes_on_screen: int(1,30)
+  show_photos: bool

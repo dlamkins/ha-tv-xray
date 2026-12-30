@@ -10,6 +10,9 @@
   .role { font-size: 22px; font-weight: 500; line-height: 32px; color: #ffb300; }
   .card .known { margin-top: 6px; font-size: 19px; line-height: 28px; color: #b4b8c0; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .card .unconfirmed { margin-top: 4px; font-size: 18px; line-height: 28px; color: #8b909b; }
+  .card.photo { padding-left: 130px; }
+  .card .face { position: absolute; left: 0; top: 0; width: 104px; height: 100%; border-radius: 16px 0 0 16px; background: #1b1d22; }
+  .card .face img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 20%; animation: in .3s ease-out both; }
   #note { left: 50%; bottom: 0; transform: translateX(-50%); padding: 14px 34px 18px; border-radius: 20px 20px 0 0; font-size: 25px; font-weight: 600; white-space: nowrap; animation: in .45s ease-out both; }
   #note.looking { animation: in .45s ease-out both, breathe 1.6s 1s ease-in-out infinite alternate; }
   .leaving { opacity: 0 !important; transition: opacity .4s ease; animation: none !important; }
@@ -19,7 +22,8 @@
   @keyframes breathe { to { opacity: .55; } }
 </style>
 <script>
-  // Data: { state: 'looking' } | { state: 'people', people: [{ name, role, known: [], maybe, unconfirmed, x, y, w, h }] } | { state: 'note', text } | { state: 'clear' }
+  // Data: { state: 'looking' } | { state: 'people', people: [{ name, role, known: [], maybe, unconfirmed, photo, x, y, w, h }] } | { state: 'photo', card, photo }
+  // | { state: 'note', text } | { state: 'clear' }
   let dim, away;
   const add = (cls, text, to) => { const el = document.createElement('div'); el.className = cls; el.textContent = text; to.append(el); return el; };
   function clear() {
@@ -33,6 +37,15 @@
   addEventListener('message', (e) => {
     if (!e.data || e.data.type !== 'lgoverlay' || !e.data.data) return;
     const d = e.data.data;
+    if (d.state === 'photo') {
+      const el = document.querySelectorAll('.card:not(.leaving)')[d.card], face = el && el.querySelector('.face');
+      if (!face) return;
+      if (!d.photo) { el.classList.remove('photo'); face.remove(); return; }
+      const img = document.createElement('img');
+      img.src = d.photo;
+      face.replaceChildren(img);
+      return;
+    }
     clear();
     document.body.classList.remove('long');
     if (d.state === 'looking') note('Looking…', true);
@@ -41,6 +54,7 @@
       d.people.forEach((p, i) => {
         const el = add('card', '', document.body);
         Object.assign(el.style, { left: p.x + 'px', top: p.y + 'px', width: p.w + 'px', maxHeight: p.h + 'px', animationDelay: i * .12 + 's' });
+        if (p.photo) { el.classList.add('photo'); add('face', '', el); }
         const name = add('name', p.name, el);
         if (p.maybe) { const q = document.createElement('i'); q.textContent = ' ?'; name.append(q); }
         if (p.role) add('role', p.role, el);

@@ -1,5 +1,6 @@
 """Where each person's card goes: beside their face, off everyone's face and off the other cards. In 1920 x 1080."""
 W, H, EDGE, GAP = 1920, 1080, 48, 22
+PHOTO = 104, 118                                              # its width, and the least height of a card with one
 
 
 def size(p):
@@ -8,7 +9,8 @@ def size(p):
     w = max(len(name) * 20, len(p.get('role') or '') * 12.5, min(len(known), 34) * 11) + 52
     w = int(min(560, max(230, w)))
     lines = (1 if p.get('role') else 0) * 32 + (0 if not known else 28 if len(known) * 11 < w - 52 else 56)
-    return w, 40 + 40 + lines + (6 if known else 0) + (32 if p.get('unconfirmed') else 0)
+    h = 40 + 40 + lines + (6 if known else 0) + (32 if p.get('unconfirmed') else 0)
+    return (w + PHOTO[0], max(h, PHOTO[1])) if p.get('photo') else (w, h)
 
 
 def overlap(a, b):
@@ -36,7 +38,7 @@ def place(people):
             if best is None or cost < best[0]: best = (cost, r)
         r = best[1]
         done.append((r[0] - 10, r[1] - 10, r[2] + 10, r[3] + 10))
-        out.append({'name': p['name'], 'role': p.get('role') or '', 'known': p.get('known') or [], 'maybe': bool(p.get('maybe')), 'unconfirmed': bool(p.get('unconfirmed')),
+        out.append({'name': p['name'], 'role': p.get('role') or '', 'known': p.get('known') or [], 'maybe': bool(p.get('maybe')), 'unconfirmed': bool(p.get('unconfirmed')), 'photo': p.get('photo') or '',
                     'x': round(r[0]), 'y': round(r[1]), 'w': w, 'h': h, 'face': [round(v) for v in f]})
     return out
 

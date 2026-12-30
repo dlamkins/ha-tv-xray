@@ -23,6 +23,14 @@ A name that the cast, channel, title, words on the screen or a channel regular's
 That also goes for someone in a show who isn't in its cast list. A `?` after a name means it is backed up, but Gemini was only fairly sure who is who.
 Someone gets no card if Gemini calls its own answer unlikely, or takes them for a private person such as a passer-by.
 
+## Photos
+
+A card shows a photo of the person if there is one. For an actor it is the one in the cast list, so for a cartoon you see who does the voice.
+Anyone else is looked up by name on Wikipedia, then TMDB (with its key), and gets a photo only if the person found fits.
+Turn `show_photos` off in the app's configuration for cards without photos.
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.
+
 ## Install
 
 1. [![Show TV X-ray in Home Assistant](https://my.home-assistant.io/badges/supervisor_app.svg)](https://my.home-assistant.io/redirect/supervisor_app/?app=67d908e6_tv_xray&repository_url=https%3A%2F%2Fgithub.com%2Fdlamkins%2Fha-tv-xray)

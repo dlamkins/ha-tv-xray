@@ -1,6 +1,7 @@
 """The published cast of a show (TVmaze, no key) or a film (TMDB, free key)."""
 import asyncio, logging
 from . import youtube
+from .photos import TMDB_IMAGES
 from .titles import alike, pick_episode, plain
 
 log = logging.getLogger('xray.cast')
@@ -23,7 +24,7 @@ class Cast:
             return await r.json()
 
     async def find(self, what):
-        """-> {'name', 'people': [{'actor', 'character', 'voice', 'id', 'from'}]}, or None."""
+        """-> {'name', 'people': [{'actor', 'character', 'voice', 'id', 'from', 'photo'}]}, or None."""
         key = (what['kind'], what['title'], what['season'], what['episode'], what['episode_name'])
         if key not in self.kept:
             found = None
@@ -52,7 +53,7 @@ class Cast:
             if k in seen: continue
             seen.add(k)
             people.append({'actor': c['person']['name'], 'character': c['character']['name'], 'voice': bool(c.get('voice')) or s.get('type') == 'Animation',
-                           'id': c['person']['id'], 'from': 'tvmaze'})
+                           'id': c['person']['id'], 'from': 'tvmaze', 'photo': (c['person'].get('image') or {}).get('medium') or ''})
         return {'name': s['name'], 'summary': (e or {}).get('summary') or '', 'people': people[:MOST]}
 
     async def film(self, what):
@@ -68,7 +69,7 @@ class Cast:
         cartoon = any(g['name'] == 'Animation' for g in f.get('genres', []))
         return {'name': f['title'], 'summary': f.get('overview') or '', 'people': [
             {'actor': c['name'], 'character': (c.get('character') or '').replace(' (voice)', ''), 'voice': cartoon or '(voice)' in (c.get('character') or ''),
-             'id': c['id'], 'from': 'tmdb'} for c in f['credits']['cast'][:MOST]]}
+             'id': c['id'], 'from': 'tmdb', 'photo': TMDB_IMAGES + c['profile_path'] if c.get('profile_path') else ''} for c in f['credits']['cast'][:MOST]]}
 
     async def known_for(self, person, besides):
         """Up to two other titles. Never worth failing over."""
