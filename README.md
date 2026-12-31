@@ -1,10 +1,10 @@
 # TV X-ray
 
-Pauses the Apple TV and puts names beside the people on the screen, through LGOverlay, a separate app on an LG TV that draws web pages over the picture. Playing again takes them away.
+Pauses the Apple TV and puts names beside the people on the screen, through [LGOverlay](https://github.com/dlamkins/LGOverlay), a separate app on an LG TV that draws web pages over the picture. Playing again takes them away.
 So does leaving the paused picture, such as for the home screen: while names are up, the app compares the places where the faces were about once a second,
 and clears the names when two checks in a row no longer match (`still.py`).
 
-It needs LGOverlay, [LGMirror](https://github.com/dlamkins/LGMirror) on the same TV, an Apple TV in Home Assistant, and an MQTT broker. LGOverlay isn't published yet.
+It needs [LGOverlay](https://github.com/dlamkins/LGOverlay) and [LGMirror](https://github.com/dlamkins/LGMirror) on the same TV, an Apple TV in Home Assistant, and an MQTT broker.
 
     script.tv_xray ── MQTT ──> this app ── WebRTC ──> LGMirror on the TV: a picture before the pause and one after
                                   ├── TVmaze or TMDB: the cast
